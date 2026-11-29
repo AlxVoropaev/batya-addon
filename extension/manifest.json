@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Займись делом, ять!",
+  "description": "Семейное расширение Chrome для фильтрации сайтов и журнала посещений.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "incognito": "not_allowed",
+  "permissions": ["alarms", "declarativeNetRequest", "storage", "webNavigation"],
+  "host_permissions": [
+    "https://identitytoolkit.googleapis.com/*",
+    "https://securetoken.googleapis.com/*",
+    "https://*.firebaseio.com/*",
+    "https://*.firebasedatabase.app/*"
+  ],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_popup": "popup.html"}
+}

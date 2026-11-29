@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.45 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  min-width: 340px;
+}
+
+main { padding: 16px; }
+h1 { margin: 0; font-size: 1.25rem; }
+h2 { font-size: 1rem; }
+p, dl { margin: 10px 0; overflow-wrap: anywhere; }
+label { display: block; margin-bottom: 10px; }
+input, button { font: inherit; border-radius: 6px; }
+input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px;
+  margin-top: 3px;
+  border: 1px solid GrayText;
+}
+
+button {
+  padding: 7px 11px;
+  border: 1px solid transparent;
+  background: #1e54a6;
+  color: #fff;
+  cursor: pointer;
+}
+
+button.secondary { border-color: GrayText; background: transparent; color: CanvasText; }
+button:disabled { opacity: .55; cursor: wait; }
+.actions { display: flex; gap: 8px; }
+#error { color: light-dark(#9d1d10, #ffada6); }
+dt { font-weight: 600; }
+dd { margin: 0 0 5px; }

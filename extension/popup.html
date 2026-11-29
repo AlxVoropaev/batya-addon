@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Займись делом, ять!</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <h1>Займись делом, ять!</h1>
+    <p>Семейные правила действуют в этом профиле Chrome. Адреса открытых и заблокированных страниц видны родителю.</p>
+    <p id="error" role="alert" hidden></p>
+    <form id="setup" hidden>
+      <div id="connection">
+        <label>Ссылка на Firebase Realtime Database<input name="databaseURL" type="url" required></label>
+        <label>Ключ Firebase Web API<input name="apiKey" required></label>
+        <label>UID родителя<input name="parentUID" required></label>
+      </div>
+      <label>Почта ребёнка<input name="email" type="email" autocomplete="username" required></label>
+      <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Подключить</button>
+    </form>
+    <section id="connected" hidden>
+      <p id="device"></p>
+      <p id="state" role="status"></p>
+      <div class="actions">
+        <button id="sync" type="button">Обновить</button>
+        <button id="remove" type="button" class="secondary" hidden>Запросить удаление</button>
+      </div>
+    </section>
+    <section id="debug" hidden>
+      <h2>Отладка</h2>
+      <dl id="details"></dl>
+    </section>
+  </main>
+</body>
+</html>

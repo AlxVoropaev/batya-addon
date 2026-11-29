@@ -1,0 +1,70 @@
+name: Release Chrome extension
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: chrome-release
+  cancel-in-progress: false
+
+env:
+  BUCKET: ${{ vars.CHROME_RELEASE_BUCKET }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build signed extension
+        env:
+          CRX_SIGNING_KEY: ${{ secrets.CRX_SIGNING_KEY }}
+        run: |
+          set -eu
+          : "${BUCKET:?Set CHROME_RELEASE_BUCKET}" "${CRX_SIGNING_KEY:?Set CRX_SIGNING_KEY}"
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$CRX_SIGNING_KEY" > "$key"
+          unset CRX_SIGNING_KEY
+          python3 scripts/release.py --key "$key" --tag "$GITHUB_REF_NAME" \
+            --base-url "https://storage.googleapis.com/$BUCKET/chrome" --out dist
+      - name: Create GitHub release with signed package and feed
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --generate-notes dist/*.crx dist/updates.xml
+
+  distribute:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Mirror release assets to Chrome update origin
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          file="batya-$version.crx"
+          gh release download "$GITHUB_REF_NAME" --dir dist --pattern "$file" --pattern updates.xml
+          code=$(curl --silent --show-error --output previous.xml --write-out '%{http_code}' \
+            --header 'Cache-Control: no-cache' "https://storage.googleapis.com/$BUCKET/chrome/updates.xml")
+          case "$code" in
+            200) python3 scripts/release-check-feed.py previous.xml dist/updates.xml ;;
+            404) ;;
+            *) echo "Cannot read current feed (HTTP $code)" >&2; exit 1 ;;
+          esac
+          gcloud storage cp --content-type=application/x-chrome-extension \
+            --cache-control='public,max-age=31536000,immutable' "dist/$file" "gs://$BUCKET/chrome/$file"
+          curl --fail --silent --show-error "https://storage.googleapis.com/$BUCKET/chrome/$file" | cmp "dist/$file" -
+          gcloud storage cp --content-type=application/xml --cache-control=no-cache \
+            dist/updates.xml "gs://$BUCKET/chrome/updates.xml"
+          curl --fail --silent --show-error "https://storage.googleapis.com/$BUCKET/chrome/updates.xml" | cmp dist/updates.xml -

@@ -1,0 +1,54 @@
+{
+  "rules": {
+    "families": {
+      "$parent": {
+        ".read": "auth != null && auth.uid === $parent",
+        "settings": {
+          ".read": "auth != null && root.child('families').child($parent).child('members').child(auth.uid).val() === true",
+          ".write": "auth != null && auth.uid === $parent",
+          ".validate": "newData.hasChild('debugEnabled')",
+          "debugEnabled": { ".validate": "newData.isBoolean()" },
+          "blockedPatterns": {
+            ".validate": "newData.hasChildren()",
+            "$index": { ".validate": "$index.matches(/^(0|[1-9][0-9]*)$/) && newData.isString() && newData.val().length > 0" }
+          },
+          "$other": { ".validate": false }
+        },
+        "members": {
+          "$child": {
+            ".write": "auth != null && auth.uid === $parent",
+            ".validate": "newData.val() === true && $parent !== $child"
+          }
+        },
+        "devices": {
+          "$child": {
+            ".read": "auth != null && auth.uid === $child && root.child('families').child($parent).child('members').child($child).val() === true",
+            ".write": "auth != null && auth.uid === $parent",
+            ".validate": "newData.hasChild('name')",
+            "name": { ".validate": "newData.isString() && newData.val().length > 0" },
+            "removalRequestedAt": {
+              ".write": "auth != null && auth.uid === $child && root.child('families').child($parent).child('members').child($child).val() === true && newData.exists()",
+              ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 8640000000000000"
+            },
+            "removalApprovedAt": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 8640000000000000" },
+            "$other": { ".validate": false }
+          }
+        },
+        "visits": {
+          "$child": {
+            ".indexOn": ["timestamp"],
+            ".write": "auth != null && auth.uid === $parent && !newData.exists()",
+            "$visit": {
+              ".write": "auth != null && ((auth.uid === $parent && !newData.exists()) || (auth.uid === $child && root.child('families').child($parent).child('members').child($child).val() === true && newData.exists() && (!data.exists() || (newData.child('url').val() === data.child('url').val() && newData.child('timestamp').val() === data.child('timestamp').val() && newData.child('blocked').val() === data.child('blocked').val()))))",
+              ".validate": "newData.hasChildren(['url', 'timestamp', 'blocked'])",
+              "url": { ".validate": "newData.isString() && newData.val().length <= 2048 && newData.val().matches(/^[!-~]+$/) && newData.val().matches(/^https?:\\/\\/[^ \\/?#@]+(\\/[^ ?#]*)?$/)" },
+              "timestamp": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 8640000000000000" },
+              "blocked": { ".validate": "newData.isBoolean()" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      }
+    }
+  }
+}
