@@ -17,15 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--key", type=Path, required=True)
-    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--repository-url", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--chrome", default=os.environ.get("CHROME_BIN", "google-chrome"))
     args = parser.parse_args()
-    base = args.base_url.rstrip("/")
-    url = urlsplit(base)
-    if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
-        parser.error("--base-url must be a public HTTPS directory URL")
+    repository = args.repository_url.rstrip("/")
+    url = urlsplit(repository)
+    if (url.scheme != "https" or url.netloc != "github.com" or url.query or url.fragment
+            or not re.fullmatch(r"/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", url.path)):
+        parser.error("--repository-url must be a GitHub repository HTTPS URL")
+    releases = f"{repository}/releases"
     source = ROOT / "extension"
     manifest = json.loads((source / "manifest.json").read_text())
     version = manifest["version"]
@@ -41,7 +43,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp) / "extension"
         shutil.copytree(source, stage, ignore=shutil.ignore_patterns(".DS_Store", "__pycache__"))
-        manifest["update_url"] = base + "/updates.xml"
+        manifest["update_url"] = f"{releases}/latest/download/updates.xml"
         (stage / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
         subprocess.run([args.chrome, "--headless", "--disable-gpu", "--disable-crash-reporter",
                         f"--user-data-dir={temp}/profile", f"--pack-extension={stage}",
@@ -54,7 +56,7 @@ def main():
         shutil.copyfile(crx, args.out / filename)
     feed = ET.Element("gupdate", xmlns="http://www.google.com/update2/response", protocol="2.0")
     app = ET.SubElement(feed, "app", appid=extension_id)
-    ET.SubElement(app, "updatecheck", codebase=f"{base}/{filename}", version=version)
+    ET.SubElement(app, "updatecheck", codebase=f"{releases}/download/{args.tag}/{filename}", version=version)
     ET.ElementTree(feed).write(args.out / "updates.xml", encoding="utf-8", xml_declaration=True)
     print(f"{filename} • extension ID {extension_id}")
 

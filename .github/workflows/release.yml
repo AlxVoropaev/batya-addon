@@ -7,64 +7,80 @@ concurrency:
   group: chrome-release
   cancel-in-progress: false
 
-env:
-  BUCKET: ${{ vars.CHROME_RELEASE_BUCKET }}
-  GH_TOKEN: ${{ github.token }}
-
 jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build signed extension
         env:
           CRX_SIGNING_KEY: ${{ secrets.CRX_SIGNING_KEY }}
         run: |
           set -eu
-          : "${BUCKET:?Set CHROME_RELEASE_BUCKET}" "${CRX_SIGNING_KEY:?Set CRX_SIGNING_KEY}"
+          : "${CRX_SIGNING_KEY:?Set CRX_SIGNING_KEY}"
           umask 077
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$CRX_SIGNING_KEY" > "$key"
           unset CRX_SIGNING_KEY
           python3 scripts/release.py --key "$key" --tag "$GITHUB_REF_NAME" \
-            --base-url "https://storage.googleapis.com/$BUCKET/chrome" --out dist
-      - name: Create GitHub release with signed package and feed
+            --repository-url "https://github.com/$GITHUB_REPOSITORY" --out dist
+      - name: Check the current release feed
+        run: |
+          set -euo pipefail
+          status=$(curl --silent --show-error --output latest.json --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/latest")
+          case "$status" in
+            200)
+              previous=$(jq -er '.tag_name' latest.json)
+              gh release download "$previous" --pattern updates.xml --output previous.xml
+              python3 scripts/release-check-feed.py previous.xml dist/updates.xml
+              ;;
+            404) ;;
+            *) echo "Cannot read latest release (HTTP $status)" >&2; exit 1 ;;
+          esac
+      - name: Publish GitHub release with signed package and feed
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
-            --generate-notes dist/*.crx dist/updates.xml
+            --latest --generate-notes dist/*.crx dist/updates.xml
 
-  distribute:
+  verify:
     needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-      - uses: google-github-actions/setup-gcloud@v3
-      - name: Mirror release assets to Chrome update origin
+      - name: Verify Chrome endpoints without GitHub credentials
         run: |
           set -euo pipefail
+          releases="https://github.com/$GITHUB_REPOSITORY/releases"
           version="${GITHUB_REF_NAME#v}"
-          file="batya-$version.crx"
-          gh release download "$GITHUB_REF_NAME" --dir dist --pattern "$file" --pattern updates.xml
-          code=$(curl --silent --show-error --output previous.xml --write-out '%{http_code}' \
-            --header 'Cache-Control: no-cache' "https://storage.googleapis.com/$BUCKET/chrome/updates.xml")
-          case "$code" in
-            200) python3 scripts/release-check-feed.py previous.xml dist/updates.xml ;;
-            404) ;;
-            *) echo "Cannot read current feed (HTTP $code)" >&2; exit 1 ;;
-          esac
-          gcloud storage cp --content-type=application/x-chrome-extension \
-            --cache-control='public,max-age=31536000,immutable' "dist/$file" "gs://$BUCKET/chrome/$file"
-          curl --fail --silent --show-error "https://storage.googleapis.com/$BUCKET/chrome/$file" | cmp "dist/$file" -
-          gcloud storage cp --content-type=application/xml --cache-control=no-cache \
-            dist/updates.xml "gs://$BUCKET/chrome/updates.xml"
-          curl --fail --silent --show-error "https://storage.googleapis.com/$BUCKET/chrome/updates.xml" | cmp dist/updates.xml -
+          name="batya-$version.crx"
+          curl --fail --silent --show-error --location --retry 6 --retry-all-errors --max-time 30 \
+            "$releases/latest/download/updates.xml" --output updates.xml
+          curl --fail --silent --show-error --location --retry 6 --retry-all-errors --max-time 30 \
+            "$releases/download/$GITHUB_REF_NAME/$name" --output "$name"
+          python3 - "$version" "$releases" "$name" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+          import zipfile
+
+          version, releases, name = sys.argv[1:]
+          update = ET.parse("updates.xml").getroot().find("{*}app/{*}updatecheck")
+          assert update.attrib == {"version": version, "codebase": f"{releases}/download/v{version}/{name}"}
+          with Path(name).open("rb") as crx:
+              assert crx.read(8) == b"Cr24\x03\0\0\0"
+          with zipfile.ZipFile(name) as package:
+              import json
+              manifest = json.loads(package.read("manifest.json"))
+              assert manifest["version"] == version
+              assert manifest["update_url"] == f"{releases}/latest/download/updates.xml"
+          PY
